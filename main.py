@@ -1,7 +1,7 @@
 import base64
 import json
 import os
-from flask import Flask, request, Response , jsonify
+from flask import Flask, request, Response , jsonify, url_for,send_from_directory
 from flask_sock import Sock
 from pydub import AudioSegment
 import speech_recognition as sr
@@ -31,8 +31,14 @@ sock = Sock(app)
 
 CORS(app, resources={r"/*": {"origins": "*", "methods": ["GET", "POST", "OPTIONS"], "allow_headers": ["Content-Type", "Authorization"]}})
 
+
+PUBLIC_AUDIO_PATH = "static/audio"
+if not os.path.exists(PUBLIC_AUDIO_PATH):
+    os.makedirs(PUBLIC_AUDIO_PATH)
+
 app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///transcripts.db'  # Using SQLite for simplicity
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
+
 
 db = SQLAlchemy(app)
 
@@ -157,9 +163,10 @@ def ask_gemini(question):
     else:
         return f"Error: {response.status_code}, {response.text}"
 
-def text_to_speech_offline(text):
+
+def text_to_speech_offline(text, filename="response.mp3"):
     engine = pyttsx3.init()
-    
+
     # List all available voices and pick an English voice
     voices = engine.getProperty('voices')
     for voice in voices:
@@ -167,8 +174,13 @@ def text_to_speech_offline(text):
             engine.setProperty('voice', voice.id)  # Set the voice to the first English voice found
             break
 
-    engine.save_to_file(text, 'response.mp3')
+    # Save the file to the public static/audio directory
+    file_path = os.path.join(PUBLIC_AUDIO_PATH, filename)
+    engine.save_to_file(text, file_path)
     engine.runAndWait()
+
+    return file_path  # Return the file path for further use
+
 
 # Main function to handle questions
 def handle_question(question):
@@ -414,30 +426,36 @@ def get_least_busy_agent():
 
 
 # @app.route('/ask', methods=['POST'])
+@app.route('/ask', methods=['POST'])
 def ask_question(question):
-    # data = request.get_json()
-    # question = data.get("question")
     if not question:
         return jsonify({"error": "Aucune question fournie"}), 400
 
-    # Check if the question exists in the CSV
+    # Check if the question exists in the CSV or database
     answer = get_answer_from_db(question)
     
     if not answer:
         try:
-            # Call the updated ask_gemini function to generate the response
             answer = ask_gemini(question)
         except Exception as e:
             return jsonify({"error": str(e)}), 500
     
-    # Convert the answer to speech using pyttsx3
+    # Convert the answer to speech and store it in the public folder
     try:
-        text_to_speech_offline(answer)
+        audio_file_path = text_to_speech_offline(answer)
 
-        return jsonify({"question": question, "answer": answer, "audio": "response.mp3"}), 200
+        # Generate the public URL for the audio file
+        public_url = url_for('static', filename=f"audio/{os.path.basename(audio_file_path)}", _external=True)
+
+        return jsonify({"question": question, "answer": answer, "audio": public_url}), 200
 
     except Exception as e:
         return jsonify({"error": "Failed to convert text to speech", "details": str(e)}), 500
+    
+@app.route('/static/audio/<path:filename>')
+def serve_audio(filename):
+    return send_from_directory('static/audio', filename, mimetype='audio/mpeg')
+
 
 if __name__ == "__main__":
     app.run(port=PORT, debug=DEBUG)
