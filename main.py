@@ -15,6 +15,8 @@ import openai
 import pandas as pd
 from google.cloud import texttospeech
 import pyttsx3
+from flask_cors import CORS 
+
 
 PORT = 5000
 DEBUG = False
@@ -27,6 +29,7 @@ openai.api_key = "sk-Vimiac2ba1baa-SRQLbSm0OXFJzrNGcbHjCs09yv4AT3BlbkFJO_hVYY7CP
 app = Flask(__name__)
 sock = Sock(app)
 
+CORS(app, resources={r"/*": {"origins": "*", "methods": ["GET", "POST", "OPTIONS"], "allow_headers": ["Content-Type", "Authorization"]}})
 
 app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///transcripts.db'  # Using SQLite for simplicity
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
@@ -61,6 +64,47 @@ class Agent(db.Model):
     def __repr__(self):
         return f"<Agent {self.first_name} {self.last_name}>"
 
+
+@app.route('/agents', methods=['POST'])
+def create_agent():
+    data = request.get_json()  # Get the JSON data from the request
+
+    # Ensure that the necessary fields are present in the request
+    if not data or 'first_name' not in data or 'last_name' not in data or 'email' not in data:
+        return jsonify({"error": "Missing required fields"}), 400
+
+    # Check if the agent with the same email or phone number already exists
+    existing_agent = Agent.query.filter((Agent.email == data['email']) | (Agent.phone_number == data.get('phone_number'))).first()
+    if existing_agent:
+        return jsonify({"error": "Agent with this email or phone number already exists"}), 400
+
+    # Create a new agent
+    new_agent = Agent(
+        first_name=data['first_name'],
+        last_name=data['last_name'],
+        email=data['email'],
+        phone_number=data.get('phone_number'),
+        active_calls=data.get('active_calls', 0)  # Set active calls to 0 by default if not provided
+    )
+
+    # Add to the database
+    try:
+        db.session.add(new_agent)
+        db.session.commit()
+        return jsonify({
+            "message": "Agent created successfully",
+            "agent": {
+                "id": new_agent.id,
+                "first_name": new_agent.first_name,
+                "last_name": new_agent.last_name,
+                "email": new_agent.email,
+                "phone_number": new_agent.phone_number,
+                "active_calls": new_agent.active_calls
+            }
+        }), 201
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({"error": str(e)}), 500
 
 
 # Load your CSV into a DataFrame
@@ -224,30 +268,37 @@ def transcription_websocket(ws):
 # Load the English NLP model
 nlp = spacy.load("en_core_web_sm")
 
-def extract_names(transcript):
+def extract_names_and_questions(transcript):
     # Process the transcript with the NLP model
     doc = nlp(transcript)
 
-    # Extract first and last names
+    # Initialize variables
     first_name = None
     last_name = None
-    
+    questions = []
+
+    # Extract names
     for ent in doc.ents:
         if ent.label_ == "PERSON":
             names = ent.text.split()  # Split the name into parts
             if len(names) > 1:
                 first_name = names[0]  # Assume the first part is the first name
-                last_name = names[1]    # Assume the second part is the last name
+                last_name = names[1]    # Assume the second part is the last name 
             elif names:  # If only one name part is found
                 first_name = names[0]  # Treat it as the first name
 
-    return first_name, last_name
+    # Extract questions
+    for sent in doc.sents:
+        if sent.text.endswith('?'):  # Check if the sentence is a question
+            questions.append(sent.text)
+
+    return first_name, last_name, questions
 
 # Example usage
 transcript = "Please tell me your name. My name is John Doe."
-first_name, last_name = extract_names(transcript)
+first_name, last_name, questions = extract_names_and_questions(transcript)
 
-print(f"First Name: {first_name}, Last Name: {last_name}")
+print(f"First Name: {first_name}, Last Name: {last_name}, questions: {questions}")
 
 
 @app.route(TEST_AUDIO_ROUTE, methods=['POST'])
@@ -277,8 +328,8 @@ def test_audio():
             try:
                 result = transcriber.recognizer.recognize_google(audio_data)
                 print("Transcription result:", result)
-                first_name, last_name = extract_names(result)
-                print(f"First Name: {first_name}, Last Name: {last_name}")
+                first_name, last_name, questions = extract_names_and_questions(result)
+                print(f"First Name: {first_name}, Last Name: {last_name}, question: {questions}")
                 client = Client.query.filter_by(first_name=first_name, last_name=last_name).first()
                 if client is None:
                     # Create a new client if they do not exist
@@ -288,6 +339,10 @@ def test_audio():
                     print("New client created:", client)
                 else:
                     print("Client already exists:", client)
+                if len(questions)>0:
+                    questions_string = " ".join(questions)
+                    ask_question(questions_string)
+                    
             except sr.UnknownValueError:
                 print("Google Speech Recognition could not understand audio")
                 return "Audio could not be understood", 500
@@ -339,6 +394,7 @@ def get_client_by_name():
         return {"error": "Client not found"}, 404@app.route('/agents', methods=['GET'])
     
 
+@app.route('/agents', methods=['GET'])
 def get_agents():
     agents = Agent.query.all()
     return {
@@ -350,10 +406,10 @@ def get_least_busy_agent():
     return Agent.query.order_by(Agent.active_calls).first()
 
 
-@app.route('/ask', methods=['POST'])
-def ask_question():
-    data = request.get_json()
-    question = data.get("question")
+# @app.route('/ask', methods=['POST'])
+def ask_question(question):
+    # data = request.get_json()
+    # question = data.get("question")
     
     if not question:
         return jsonify({"error": "Aucune question fournie"}), 400
