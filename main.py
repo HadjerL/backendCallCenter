@@ -283,22 +283,28 @@ def extract_names_and_questions(transcript):
             names = ent.text.split()  # Split the name into parts
             if len(names) > 1:
                 first_name = names[0]  # Assume the first part is the first name
-                last_name = names[1]    # Assume the second part is the last name 
+                last_name = names[1]    # Assume the second part is the last name
             elif names:  # If only one name part is found
                 first_name = names[0]  # Treat it as the first name
 
-    # Extract questions
+    # Extract question based on "my question is" or similar phrases
+    question_phrases = ["my question is", "I would like to ask", "I have a question"]
     for sent in doc.sents:
-        if sent.text.endswith('?'):  # Check if the sentence is a question
-            questions.append(sent.text)
+        sent_text = sent.text.lower()
+        for phrase in question_phrases:
+            if phrase in sent_text:
+                # Extract the question part following the phrase
+                question_start = sent_text.find(phrase) + len(phrase)
+                questions.append(sent_text[question_start:].strip())
+                break  # Stop looking once we find a question
 
     return first_name, last_name, questions
 
 # Example usage
-transcript = "Please tell me your name. My name is John Doe."
+transcript = "Hello, my name is John Doe. My question is, how can I reset my password?"
 first_name, last_name, questions = extract_names_and_questions(transcript)
 
-print(f"First Name: {first_name}, Last Name: {last_name}, questions: {questions}")
+print(f"First Name: {first_name}, Last Name: {last_name}, Questions: {questions}")
 
 
 @app.route(TEST_AUDIO_ROUTE, methods=['POST'])
@@ -339,10 +345,11 @@ def test_audio():
                     print("New client created:", client)
                 else:
                     print("Client already exists:", client)
+                print(questions)
                 if len(questions)>0:
                     questions_string = " ".join(questions)
                     ask_question(questions_string)
-                    
+
             except sr.UnknownValueError:
                 print("Google Speech Recognition could not understand audio")
                 return "Audio could not be understood", 500
@@ -410,7 +417,6 @@ def get_least_busy_agent():
 def ask_question(question):
     # data = request.get_json()
     # question = data.get("question")
-    
     if not question:
         return jsonify({"error": "Aucune question fournie"}), 400
 
