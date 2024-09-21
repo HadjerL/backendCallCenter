@@ -1,0 +1,52 @@
+# Python compiled files
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+
+# Virtual environment
+venv/
+env/
+.venv/
+
+# Environment variables and secret keys
+.env
+*.env
+
+# Log files
+*.log
+logs/
+
+# Python egg info
+*.egg-info/
+dist/
+build/
+
+# Bytecode files
+*.pyc
+
+# Jupyter Notebook checkpoints
+.ipynb_checkpoints
+
+# Mac OS generated files
+.DS_Store
+
+# Cache directories
+*.cache
+*.pytest_cache
+.cache/
+
+# IDE/editor settings
+.vscode/
+.idea/
+
+# Flask specific files
+instance/
+*.sqlite3
+app.db
+
+# Generated audio files
+response.mp3
+
+# Google credentials (in case you're using them)
+*.json
